@@ -1,3 +1,5 @@
+from app.performance.blind_choice import blind_choice, initialize_blind_choices
+from app.performance.blind_install import blind_install, initialize_blind_installs
 from app.performance.intake import accept_ticket, initialize_held_tickets, load_held_ticket
 from app.performance.receipts import find_receipt, initialize_receipts
 from app.performance.speaking import speak
@@ -9,6 +11,8 @@ def initialize_performance_desk(path, seat):
     with database(path) as connection:
         initialize_held_tickets(connection, seat)
         initialize_receipts(connection)
+        initialize_blind_choices(connection)
+        initialize_blind_installs(connection)
 
 
 class PerformanceHandler(JSONHandler):
@@ -37,6 +41,17 @@ class PerformanceHandler(JSONHandler):
                     if original is None:
                         raise Problem(404, 'receipt_not_found')
                     return 200, original
+                case 'POST', '/blind-choice':
+                    fields(value, 'scene_id', 'fragment_id', 'request_id')
+                    seal = blind_choice(connection, local, text(value['scene_id'], 'scene_id'),
+                                        text(value['fragment_id'], 'fragment_id'),
+                                        text(value['request_id'], 'request_id'), key)
+                    return 200, seal
+                case 'POST', '/blind-install':
+                    fields(value, 'scene_id', 'reveal')
+                    reveal = blind_install(connection, local, text(value['scene_id'], 'scene_id'),
+                                           value['reveal'], key)
+                    return 200, reveal
         raise Problem(404, 'unknown_route')
 
 

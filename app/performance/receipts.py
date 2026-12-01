@@ -15,10 +15,11 @@ class PerformanceReceipt:
     fragment_id: str
     text: str
     audio: str
+    seal_id: str | None = None
 
 
-def receipt_identifier(scene_id, issue_id, seat, request_id):
-    return record_id('receipt', scene_id, issue_id, seat, request_id)
+def receipt_identifier(scene_id, issue_id, seat, request_id, seal_id=None):
+    return record_id('receipt', scene_id, issue_id, seat, request_id, seal_id)
 
 
 def encode_return(receipt, key):
@@ -27,12 +28,17 @@ def encode_return(receipt, key):
 
 def decode_return(value, key):
     value = verified_body('performance-return', value, key)
+    blind_fields = ('seal_id',) if 'seal_id' in value else ()
     fields(value, 'scene_id', 'issue_id', 'revision_id', 'seat', 'request_id',
-           'receipt_id', 'fragment_id', 'text', 'audio')
-    receipt = PerformanceReceipt(**{name: text(item, name) for name, item in value.items()})
+           'receipt_id', 'fragment_id', 'text', 'audio', *blind_fields)
+    seal_id = value.get('seal_id')
+    if seal_id is not None and not isinstance(seal_id, str):
+        raise Problem(422, 'invalid_record')
+    receipt = PerformanceReceipt(**{name: text(item, name) for name, item in value.items()
+                                    if name != 'seal_id'}, seal_id=seal_id)
     seat_id(receipt.seat)
     if receipt.receipt_id != receipt_identifier(receipt.scene_id, receipt.issue_id,
-                                                  receipt.seat, receipt.request_id):
+                                                  receipt.seat, receipt.request_id, receipt.seal_id):
         raise Problem(422, 'receipt_identity_mismatch')
     return receipt
 

@@ -44,10 +44,17 @@ class IssuingHandler(JSONHandler):
                                               value.get('choices'))
                     return 200, verdict.payload()
                 case 'POST', '/issue':
-                    fields(value, 'scene_id', 'revision_id', 'issue_id')
+                    if 'blind' in value:
+                        fields(value, 'scene_id', 'revision_id', 'issue_id', 'blind')
+                        if not isinstance(value['blind'], bool):
+                            raise Problem(400, 'invalid_blind')
+                        blind = value['blind']
+                    else:
+                        fields(value, 'scene_id', 'revision_id', 'issue_id')
+                        blind = False
                     result = issue_pair(connection, text(value['scene_id'], 'scene_id'),
                                         text(value['revision_id'], 'revision_id'),
-                                        text(value['issue_id'], 'issue_id'), settings['key'])
+                                        text(value['issue_id'], 'issue_id'), settings['key'], blind)
                     return 200, result
                 case 'GET', '/ticket':
                     fields(value, 'scene_id', 'seat')

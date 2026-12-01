@@ -1,6 +1,7 @@
 from dataclasses import asdict
 
 from app.archive.books import SealedBook, find_by_seal_number, find_sealed_scene, store_book
+from app.fulfillment.blind import get_or_create_reveal
 from app.fulfillment.readiness import assess_readiness
 from app.fulfillment.session import load_close_context
 from app.service import Problem, record_id, transaction
@@ -17,6 +18,11 @@ def seal(connection, issuing_path, scene_id, request_id, key):
         if existing is not None:
             raise Problem(409, 'scene_already_sealed', book_id=existing.book_id)
         context = load_close_context(issuing_path, scene_id)
+        blind_reveal = None
+        if context.manifest.blind:
+            blind_reveal, missing_reveal = get_or_create_reveal(connection, context, key)
+            if blind_reveal is None:
+                return {'status': 'pending', 'scene_id': scene_id, 'missing_seats': missing_reveal}
         readiness = assess_readiness(connection, context, key)
         if readiness.state == 'pending':
             return {'status': 'pending', 'scene_id': scene_id, 'missing_seats': list(readiness.missing)}
@@ -31,6 +37,7 @@ def seal(connection, issuing_path, scene_id, request_id, key):
             obligations=tuple(asdict(item) for item in sorted(context.revision.obligations, key=lambda item: item.id)),
             performances=tuple(item.payload() for item in readiness.evidence),
             assignments=tuple(asdict(item) for item in readiness.assignments),
+            blind_reveal=blind_reveal,
         )
         store_book(connection, book)
         return {'status': 'sealed', 'book': book.payload()}

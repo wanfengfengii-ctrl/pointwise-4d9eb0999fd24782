@@ -14,14 +14,18 @@ class SealedBook:
     obligations: tuple[dict, ...]
     performances: tuple[dict, ...]
     assignments: tuple[dict, ...]
+    blind_reveal: dict | None = None
 
     def payload(self):
-        return {
+        result = {
             'book_id': self.book_id, 'scene_id': self.scene_id, 'issue_id': self.issue_id,
             'revision_id': self.revision_id, 'seal_request_id': self.seal_request_id,
             'obligations': list(self.obligations), 'performances': list(self.performances),
             'assignments': list(self.assignments),
         }
+        if self.blind_reveal is not None:
+            result['blind_reveal'] = self.blind_reveal
+        return result
 
 
 def initialize_books(connection):

@@ -15,6 +15,7 @@ class Ticket:
     seat: str
     obligations: tuple[Obligation, ...]
     fragments: tuple[Fragment, ...]
+    blind: bool = False
 
 
 @dataclass(frozen=True)
@@ -22,11 +23,12 @@ class IssuedManifest:
     scene_id: str
     issue_id: str
     script: FrozenScript
+    blind: bool = False
 
     def ticket_for(self, seat):
         revision = self.script.revision
         return Ticket(self.scene_id, self.issue_id, revision.revision_id, seat, revision.obligations,
-                      tuple(revision.fragments[item] for item in revision.choices[seat]))
+                      tuple(revision.fragments[item] for item in revision.choices[seat]), self.blind)
 
 
 def initialize_tickets(connection):
@@ -35,7 +37,8 @@ def initialize_tickets(connection):
             scene_id TEXT PRIMARY KEY NOT NULL,
             issue_id TEXT UNIQUE NOT NULL,
             revision_id TEXT NOT NULL REFERENCES frozen_scripts(revision_id),
-            snapshot TEXT NOT NULL
+            snapshot TEXT NOT NULL,
+            blind INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS tickets (
             scene_id TEXT NOT NULL REFERENCES issued_scenes(scene_id),
@@ -44,10 +47,13 @@ def initialize_tickets(connection):
             PRIMARY KEY (scene_id, seat)
         );
     ''')
+    columns = {row['name'] for row in connection.execute('PRAGMA table_info(issued_scenes)')}
+    if 'blind' not in columns:
+        connection.execute('ALTER TABLE issued_scenes ADD COLUMN blind INTEGER NOT NULL DEFAULT 0')
 
 
-def build_manifest(scene_id, issue_id, script):
-    return IssuedManifest(scene_id, issue_id, script)
+def build_manifest(scene_id, issue_id, script, blind=False):
+    return IssuedManifest(scene_id, issue_id, script, blind)
 
 
 def encode_ticket(ticket, key):
@@ -56,25 +62,32 @@ def encode_ticket(ticket, key):
         'seat': ticket.seat, 'obligations': [asdict(item) for item in ticket.obligations],
         'fragments': [fragment_payload(item) for item in ticket.fragments],
     }
+    if ticket.blind:
+        payload['blind'] = True
     return attest('issued-ticket', payload, key)
 
 
 def decode_ticket(value, key):
     payload = verified_body('issued-ticket', value, key)
-    fields(payload, 'scene_id', 'issue_id', 'revision_id', 'seat', 'obligations', 'fragments')
+    optional_blind = {'blind'} if 'blind' in payload else set()
+    fields(payload, 'scene_id', 'issue_id', 'revision_id', 'seat', 'obligations', 'fragments',
+           *optional_blind)
+    if 'blind' in payload and payload['blind'] is not True:
+        raise Problem(422, 'invalid_ticket')
+    blind = payload.get('blind', False)
     obligations = validate_obligations(payload['obligations'])
     fragments = register_fragments(payload['fragments'], {item.id for item in obligations})
     if not fragments:
         raise Problem(422, 'empty_ticket')
     return Ticket(text(payload['scene_id'], 'scene_id'), text(payload['issue_id'], 'issue_id'),
                   text(payload['revision_id'], 'revision_id'), seat_id(payload['seat']),
-                  obligations, tuple(fragments.values()))
+                  obligations, tuple(fragments.values()), blind)
 
 
 def store_manifest(connection, manifest, key):
-    connection.execute('INSERT INTO issued_scenes VALUES (?, ?, ?, ?)',
+    connection.execute('INSERT INTO issued_scenes VALUES (?, ?, ?, ?, ?)',
                        (manifest.scene_id, manifest.issue_id, manifest.script.revision.revision_id,
-                        json_text(encode_frozen_script(manifest.script))))
+                        json_text(encode_frozen_script(manifest.script)), int(manifest.blind)))
     tickets = {}
     for seat in SEATS:
         payload = encode_ticket(manifest.ticket_for(seat), key)
@@ -93,11 +106,12 @@ def get_ticket(connection, scene_id, seat):
 
 
 def load_issued_manifest(connection, scene_id):
-    row = connection.execute('SELECT issue_id, snapshot FROM issued_scenes WHERE scene_id = ?',
+    row = connection.execute('SELECT issue_id, snapshot, blind FROM issued_scenes WHERE scene_id = ?',
                              (scene_id,)).fetchone()
     if row is None:
         return None
-    return IssuedManifest(scene_id, row['issue_id'], decode_frozen_script(json.loads(row['snapshot'])))
+    return IssuedManifest(scene_id, row['issue_id'], decode_frozen_script(json.loads(row['snapshot'])),
+                          bool(row['blind']))
 
 
 def issuing_scene_for_number(connection, issue_id):

@@ -15,7 +15,7 @@ def initialize_inbox(connection):
 
 
 def receive(connection, context: CloseContext, original, key):
-    evidence = verify_return(context, original, key)
+    evidence = verify_return(connection, context, original, key)
     scene_id, seat = evidence.receipt.scene_id, evidence.receipt.seat
     payload = json_text(original)
     with transaction(connection):
@@ -31,4 +31,4 @@ def receive(connection, context: CloseContext, original, key):
 def list_received(connection, context: CloseContext, key):
     rows = connection.execute('SELECT payload FROM received_returns WHERE scene_id = ? ORDER BY seat',
                               (context.scene_id,))
-    return tuple(verify_return(context, json.loads(row['payload']), key) for row in rows)
+    return tuple(verify_return(connection, context, json.loads(row['payload']), key) for row in rows)

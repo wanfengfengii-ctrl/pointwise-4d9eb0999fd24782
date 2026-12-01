@@ -1,9 +1,11 @@
+import argparse
 from pathlib import Path
 
 from app.archive.books import find_by_seal_number, get_book, initialize_books
 from app.archive.by_obligation import view_by_obligation
 from app.archive.by_seat import view_by_seat
 from app.archive.close import seal
+from app.fulfillment.blind import deposit_seal, initialize_blind_archive, reveal_status
 from app.fulfillment.intake import initialize_inbox, list_received, receive
 from app.fulfillment.session import load_close_context
 from app.service import (JSONHandler, Problem, database, desk_arguments, fields, read_key,
@@ -14,13 +16,15 @@ def initialize_archive_desk(path):
     with database(path) as connection:
         initialize_inbox(connection)
         initialize_books(connection)
+        initialize_blind_archive(connection)
 
 
 class ArchiveHandler(JSONHandler):
     def dispatch(self, method, path, value):
         settings = self.server.settings
         source, key = settings['issuing_path'], settings['key']
-        with database(settings['path'], readonly=(method == 'GET')) as connection:
+        readonly = method == 'GET' and path != '/blind-reveal'
+        with database(settings['path'], readonly=readonly) as connection:
             match method, path:
                 case 'POST', '/receive':
                     fields(value, 'scene_id', 'receipt')
@@ -50,11 +54,20 @@ class ArchiveHandler(JSONHandler):
                     if path == '/book/by-obligation':
                         return 200, view_by_obligation(book)
                     return 200, book.payload()
+                case 'POST', '/blind-deposit':
+                    fields(value, 'scene_id', 'seal')
+                    context = load_close_context(source, text(value['scene_id'], 'scene_id'))
+                    return 200, deposit_seal(connection, context, value['seal'], key)
+                case 'GET', '/blind-reveal':
+                    fields(value, 'scene_id')
+                    context = load_close_context(source, text(value['scene_id'], 'scene_id'))
+                    status, payload = reveal_status(connection, context, key)
+                    return status, payload
         raise Problem(404, 'unknown_route')
 
 
 def main(argv=None):
-    parser = desk_arguments('Scene archive desk')
+    parser = argparse.ArgumentParser(description='Scene archive desk')
     parser.add_argument('--issuing-db', required=True, type=Path)
     args = parser.parse_args(argv)
     key = read_key(args.key)
